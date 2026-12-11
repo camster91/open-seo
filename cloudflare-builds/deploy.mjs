@@ -94,6 +94,25 @@ const strip = (config) => {
   return config;
 };
 
+// Newer Wrangler builds can emit an `exports` map (for example for
+// workflows). When one is present, Cloudflare checks Durable Objects
+// against it instead of against `migrations`, and the two cannot be mixed.
+// So list every local Durable Object class there as live SQLite storage and
+// drop `migrations`. Nothing is renamed or deleted this way.
+const useExports = (config, classes) => {
+  if (!config.exports || Object.keys(config.exports).length === 0) return;
+  // Keep workflow names in step with the self-host names set above.
+  for (const [cls, entry] of Object.entries(config.exports)) {
+    if (entry?.type !== "workflow") continue;
+    const match = (config.workflows ?? []).find((w) => w.class_name === cls);
+    if (match) config.exports[cls] = { ...entry, name: match.name };
+  }
+  for (const cls of classes) {
+    config.exports[cls] = { type: "durable-object", storage: "sqlite" };
+  }
+  delete config.migrations;
+};
+
 // --- Audit worker ---------------------------------------------------------
 const auditDir = "dist/open_seo_audit";
 const audit = strip(read(join(auditDir, "wrangler.json")));
@@ -108,6 +127,14 @@ Object.assign(audit, storage, {
     name: suffix(w.name),
   })),
 });
+useExports(audit, [
+  ...new Set([
+    ...(audit.migrations ?? []).flatMap((m) => m.new_sqlite_classes ?? []),
+    ...(audit.durable_objects?.bindings ?? [])
+      .filter((b) => !b.script_name)
+      .map((b) => b.class_name),
+  ]),
+]);
 const auditConfig = join(auditDir, "wrangler.selfhost.json");
 writeFileSync(auditConfig, JSON.stringify(audit, null, 2));
 
@@ -157,6 +184,12 @@ Object.assign(app, storage, {
     ? { routes: [{ pattern: CUSTOM_DOMAIN, custom_domain: true }] }
     : {}),
 });
+useExports(
+  app,
+  (app.durable_objects?.bindings ?? [])
+    .filter((b) => !b.script_name)
+    .map((b) => b.class_name),
+);
 const appConfig = join(appDir, "wrangler.selfhost.json");
 writeFileSync(appConfig, JSON.stringify(app, null, 2));
 
