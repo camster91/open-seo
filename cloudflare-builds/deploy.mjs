@@ -94,13 +94,12 @@ const strip = (config) => {
   return config;
 };
 
-// Newer Wrangler builds can emit an `exports` map (for example for
-// workflows). When one is present, Cloudflare checks Durable Objects
-// against it instead of against `migrations`, and the two cannot be mixed.
-// So list every local Durable Object class there as live SQLite storage and
-// drop `migrations`. Nothing is renamed or deleted this way.
+// The live install was provisioned by Alchemy with a declarative `exports`
+// map, so Cloudflare checks Durable Objects against `exports` and refuses
+// `migrations`. List every local Durable Object class there as live SQLite
+// storage. Nothing is renamed or deleted this way.
 const useExports = (config, classes) => {
-  if (!config.exports || Object.keys(config.exports).length === 0) return;
+  config.exports = { ...(config.exports ?? {}) };
   // Keep workflow names in step with the self-host names set above.
   for (const [cls, entry] of Object.entries(config.exports)) {
     if (entry?.type !== "workflow") continue;
